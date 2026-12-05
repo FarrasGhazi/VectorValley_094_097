@@ -47,6 +47,8 @@ pub struct GameEngine {
     player_vel: Vec2,
     trainers: Vec<Trainer>,
     spotted: bool,
+    was_spotted: bool,
+    spotted_count: u32,
     input_mask: u8,
 }
 
@@ -63,6 +65,8 @@ impl GameEngine {
                 Trainer { pos: Vec2::new(80.0, 48.0), dir: Vec2::new(0.0, 1.0), range: 64.0, fov: 90.0 },
             ],
             spotted: false,
+            was_spotted: false,
+            spotted_count: 0,
             input_mask: 0,
         };
         engine.render();
@@ -79,6 +83,14 @@ impl GameEngine {
 
     pub fn is_spotted(&self) -> bool {
         self.spotted
+    }
+
+    pub fn get_spotted_count(&self) -> u32 {
+        self.spotted_count
+    }
+
+    pub fn set_spotted_count(&mut self, n: u32) {
+        self.spotted_count = n;
     }
 
     pub fn get_pos_x(&self) -> f32 {
@@ -128,6 +140,11 @@ impl GameEngine {
         self.spotted = self.trainers.iter().any(|t| {
             trainer_can_see(t.pos, t.dir, self.player_pos, t.range, t.fov)
         });
+        if self.spotted && !self.was_spotted {
+            self.spotted_count += 1;
+        }
+
+        self.was_spotted = self.spotted;
         self.render();
     }
 
