@@ -14,16 +14,23 @@ const BTN_RIGHT: u8 = 1 << 3;
 // 0 = Rumput, 1 = Dinding, 2 = Lantai Es
 const MAP: [[u8; 15]; 10] = [
     [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 1, 1, 0, 0, 1],
-    [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+    [1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1],
+    [1, 0, 1, 0, 0, 0, 1, 2, 2, 2, 0, 0, 1, 0, 1],
+    [1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1],
+    [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1],
+    [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1],
+    [1, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 0, 1, 1, 1],
+    [1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
     [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
 ];
+
+struct Trainer {
+    pos: Vec2,
+    dir: Vec2,
+    range: f32,
+    fov: f32,
+}
 
 #[allow(dead_code)]
 #[derive(Serialize, Deserialize)]
@@ -38,8 +45,7 @@ pub struct GameEngine {
     buffer: Vec<u8>,
     player_pos: Vec2,
     player_vel: Vec2,
-    trainer_pos: Vec2,
-    trainer_dir: Vec2,
+    trainers: Vec<Trainer>,
     spotted: bool,
     was_spotted: bool,
     spotted_count: u32,
@@ -54,8 +60,10 @@ impl GameEngine {
             buffer: vec![0; WIDTH * HEIGHT * 4],
             player_pos: Vec2::new(pos_x, pos_y),
             player_vel: Vec2::new(0.0, 0.0),
-            trainer_pos: Vec2::new(176.0, 96.0),
-            trainer_dir: Vec2::new(-1.0, 0.0),
+            trainers: vec![
+                Trainer { pos: Vec2::new(176.0, 96.0), dir: Vec2::new(0.0, -1.0), range: 72.0, fov: 60.0 },
+                Trainer { pos: Vec2::new(80.0, 48.0), dir: Vec2::new(0.0, 1.0), range: 64.0, fov: 90.0 },
+            ],
             spotted: false,
             was_spotted: false,
             spotted_count: 0,
@@ -129,20 +137,14 @@ impl GameEngine {
         }
         self.player_pos = next;
 
-        self.spotted = trainer_can_see(
-            self.trainer_pos,
-            self.trainer_dir,
-            self.player_pos,
-            72.0,
-            60.0,
-        );
-
+        self.spotted = self.trainers.iter().any(|t| {
+            trainer_can_see(t.pos, t.dir, self.player_pos, t.range, t.fov)
+        });
         if self.spotted && !self.was_spotted {
             self.spotted_count += 1;
         }
 
         self.was_spotted = self.spotted;
-
         self.render();
     }
 
@@ -190,16 +192,30 @@ impl GameEngine {
                 self.draw_rect(tx as i32 * 16, ty as i32 * 16, 16, 16, c);
             }
         }
-        let (tx, ty) = (self.trainer_pos.x as i32, self.trainer_pos.y as i32);
-        self.draw_rect(tx + 2, ty + 2, 12, 12, [40, 80, 220, 255]);
-        // Indikator arah hadap Trainer
-        let face_x = tx + 7 + (self.trainer_dir.x * 4.0) as i32;
-        let face_y = ty + 7 + (self.trainer_dir.y * 4.0) as i32;
-        self.draw_rect(face_x, face_y, 2, 2, [255, 235, 120, 255]);
+        let trainers: Vec<(Vec2, Vec2, bool)> = self
+            .trainers
+            .iter()
+            .map(|t| {
+                (
+                    t.pos,
+                    t.dir,
+                    trainer_can_see(t.pos, t.dir, self.player_pos, t.range, t.fov),
+                )
+            })
+            .collect();
 
-        if self.spotted {
-            self.draw_rect(tx + 6, ty - 12, 4, 8, [255, 50, 50, 255]);
-            self.draw_rect(tx + 6, ty - 2, 4, 2, [255, 50, 50, 255]);
+        for (pos, dir, seen) in trainers {
+            let (tx, ty) = (pos.x as i32, pos.y as i32);
+            self.draw_rect(tx + 2, ty + 2, 12, 12, [40, 80, 220, 255]);
+            // Indikator arah hadap Trainer
+            let face_x = tx + 7 + (dir.x * 4.0) as i32;
+            let face_y = ty + 7 + (dir.y * 4.0) as i32;
+            self.draw_rect(face_x, face_y, 2, 2, [255, 235, 120, 255]);
+
+            if seen {
+                self.draw_rect(tx + 6, ty - 12, 4, 8, [255, 50, 50, 255]);
+                self.draw_rect(tx + 6, ty - 2, 4, 2, [255, 50, 50, 255]);
+            }
         }
         self.draw_rect(
             self.player_pos.x as i32 + 2,
